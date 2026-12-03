@@ -779,8 +779,8 @@ github.com/opencontainers/runtime-spec v1.3.0 h1:YZupQUdctfhpZy3TM39nN9Ika5CBWT5
 github.com/opencontainers/runtime-spec v1.3.0/go.mod h1:jwyrGlmzljRJv/Fgzds9SsS/C5hL+LL3ko9hs6T5lQ0=
 github.com/openmcp-project/control-plane-operator v0.5.9 h1:dC/Tl0Z4wbxo1q4xQnBhLfjX0651ZHUKw/N3F1fq4g8=
 github.com/openmcp-project/control-plane-operator v0.5.9/go.mod h1:4A9WtpPnKJ1E+KwcgZymqnOH4d5NhfllyJkdaGAAglE=
-github.com/openmcp-project/controller-utils v0.34.0 h1:VKbxGtt8T7ojnCqcAcQEdzBCkSjxdC2N34rzPN2a8FI=
-github.com/openmcp-project/controller-utils v0.34.0/go.mod h1:C7EAh6pdVGXg4NaaZsZ1kHxNEPyk7RH4O9cShLWcnII=
+github.com/openmcp-project/controller-utils v0.35.0 h1:0ZnHIkwKRAK8tHywXkkHPnkvxVkBm6zxdHVFg4QWphw=
+github.com/openmcp-project/controller-utils v0.35.0/go.mod h1:K8ustN4fXrtv4uM4hWe5205xZriiwigybfPoDictLRk=
 github.com/openmcp-project/openmcp-operator/api v1.4.5 h1:voi/0DxnbEvyn13mMPW+5Bzac9+pE2P9r+21LYCX5R0=
 github.com/openmcp-project/openmcp-operator/api v1.4.5/go.mod h1:CV+5zOszLVPMinTPIISUHjc4eVmS2P6+aGkEQAmO2O4=
 github.com/openmcp-project/openmcp-operator/lib v1.4.5 h1:tI6eQn5n92khVRHMx4O98bl9qsAPyuTMlECY2rlyhs8=
@@ -888,8 +888,8 @@ github.com/spf13/cast v1.10.0/go.mod h1:jNfB8QC9IA6ZuY2ZjDp0KtFO2LZZlg4S/7bzP6qq
 github.com/spf13/cobra v1.10.2 h1:DMTTonx5m65Ic0GOoRY2c16WCbHxOOw6xxezuLaBpcU=
 github.com/spf13/cobra v1.10.2/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiTUUS4=
 github.com/spf13/pflag v1.0.9/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
-github.com/spf13/pflag v1.0.10 h1:4EBh2KAYBwaONj6b2Ye1GiHfwjqyROoF4RwYO+vPwFk=
-github.com/spf13/pflag v1.0.10/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
+github.com/spf13/pflag v1.1.0 h1:6W6MbVUrnMb8PEhjkqwsVLY7ryuzRfFHF4mQd7L94ag=
+github.com/spf13/pflag v1.1.0/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
 github.com/spf13/viper v1.21.0 h1:x5S+0EU27Lbphp4UKm1C+1oQO+rKx36vfCoaVebLFSU=
 github.com/spf13/viper v1.21.0/go.mod h1:P0lhsswPGWD/1lZJ9ny3fYnVqxiegrlNrEmgLjbTCAY=
 github.com/spiffe/go-spiffe/v2 v2.8.1 h1:eXZMLsu+3MLEPJyGJkolqtVrteZfQdUpOWj6LTiDl/E=

@@ -10,7 +10,7 @@ require (
 	github.com/fluxcd/source-controller/api v1.10.2
 	github.com/go-logr/logr v1.4.4
 	github.com/openmcp-project/control-plane-operator v0.5.9
-	github.com/openmcp-project/controller-utils v0.34.0
+	github.com/openmcp-project/controller-utils v0.35.0
 	github.com/openmcp-project/openmcp-operator/api v1.4.5
 	github.com/openmcp-project/openmcp-operator/lib v1.4.5
 	github.com/openmcp-project/openmcp-testing v1.4.2
@@ -293,7 +293,7 @@ require (
 	github.com/skeema/knownhosts v1.3.2 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
-	github.com/spf13/pflag v1.0.10 // indirect
+	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
 	github.com/spiffe/go-spiffe/v2 v2.8.1 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
