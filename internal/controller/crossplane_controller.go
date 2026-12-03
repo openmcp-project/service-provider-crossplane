@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -30,6 +29,7 @@ import (
 	ctrlutils "github.com/openmcp-project/controller-utils/pkg/controller"
 	"github.com/openmcp-project/controller-utils/pkg/controller/smartrequeue"
 	errutils "github.com/openmcp-project/controller-utils/pkg/errors"
+	"github.com/openmcp-project/extensibility-utils/pkg/discovery"
 	openmcpconsts "github.com/openmcp-project/openmcp-operator/api/constants"
 	corev1 "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
@@ -50,6 +50,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	"github.com/openmcp-project/control-plane-operator/api/v1beta1"
+	"github.com/openmcp-project/controller-utils/pkg/image"
 	clustersv1alpha1 "github.com/openmcp-project/openmcp-operator/api/clusters/v1alpha1"
 	commonapi "github.com/openmcp-project/openmcp-operator/api/common"
 	providersv1alpha1 "github.com/openmcp-project/openmcp-operator/api/provider/v1alpha1"
@@ -90,6 +91,7 @@ var (
 const (
 	requestSuffixMCP = "--mcp"
 	secretNamePrefix = "sp-crossplane-"
+	resourceLabel    = "crossplane.services.open-control-plane.io/resource"
 )
 
 // CrossplaneReconciler reconciles a Crossplane object
@@ -100,7 +102,7 @@ type CrossplaneReconciler struct {
 	Recorder                events.EventRecorder
 	RequeueStore            *smartrequeue.Store
 	RecieveEventsChannel    <-chan event.GenericEvent
-	SecretsNamespace        string
+	ProviderNamespace       string
 	ProviderName            string
 }
 
@@ -194,9 +196,10 @@ func (r *CrossplaneReconciler) doReconcile(ctx context.Context, req ctrl.Request
 		r.Recorder.Eventf(xp, nil, corev1.EventTypeWarning, ReasonProviderConfigNotFound, "Reconcile", "ProviderConfig '%s' not found: %v", r.ProviderName, err)
 		return
 	}
+	resolver := sputils.NewResolver(pc, r.PlatformCluster, r.ProviderName, r.ProviderNamespace)
 
 	// Setup reconciliation context
-	ctx, err := r.setupReconciliationContext(ctx, req, pc)
+	ctx, err := r.setupReconciliationContext(ctx, req, resolver, pc)
 	if err != nil {
 		addCondition(ConditionTypeReconciled, metav1.ConditionFalse, ReasonReconciliationContextFailed, err.Error())
 		rr.ReconcileError = errutils.WithReason(err, ReasonReconciliationContextFailed)
@@ -233,12 +236,13 @@ func (r *CrossplaneReconciler) doReconcile(ctx context.Context, req ctrl.Request
 	addCondition(ConditionTypeReconciled, metav1.ConditionTrue, ReasonReconciled, "")
 
 	// Reconcile components
-	r.doReconcileComponents(ctx, mcpCluster.Client(), xp, pc, rr)
+	r.doReconcileComponents(ctx, mcpCluster.Client(), xp, pc, resolver, rr)
 }
 
-func (r *CrossplaneReconciler) doReconcileComponents(ctx context.Context, mcpClient client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig, rr *ctrlutils.ReconcileResult[*v1alpha1.Crossplane]) {
+//nolint:gocyclo
+func (r *CrossplaneReconciler) doReconcileComponents(ctx context.Context, mcpClient client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig, resolver discovery.Resolver, rr *ctrlutils.ReconcileResult[*v1alpha1.Crossplane]) {
 	if inDeletion(xp) {
-		r.doDeleteComponents(ctx, mcpClient, xp, pc, rr)
+		r.doDeleteComponents(ctx, mcpClient, xp, pc, resolver, rr)
 		return
 	}
 
@@ -253,7 +257,15 @@ func (r *CrossplaneReconciler) doReconcileComponents(ctx context.Context, mcpCli
 		return
 	}
 
-	componentConditions, err := r.createOrUpdateCrossplaneInstance(ctx, mcpClient, xp, pc)
+	credRef, err := resolver.Credentials(ctx)
+	if err != nil {
+		rr.ReconcileError = errutils.WithReason(fmt.Errorf("failed to fetch credentials: %w", err), ReasonComponentReconcileFailed)
+		rr.Conditions = overrideCondition(rr.Conditions, ConditionTypeReconciled, metav1.ConditionFalse, ReasonComponentBuildFailed, err.Error())
+		r.Recorder.Eventf(xp, nil, corev1.EventTypeWarning, ReasonComponentReconcileFailed, "Reconcile", "Failed to fetch credentials: %v", err)
+		return
+	}
+
+	componentConditions, err := r.createOrUpdateCrossplaneInstance(ctx, credRef, mcpClient, xp, pc)
 	if err != nil {
 		rr.ReconcileError = errutils.WithReason(errutils.IgnoreInvalidUserInput(err), ReasonComponentReconcileFailed)
 		rr.Conditions = overrideCondition(rr.Conditions, ConditionTypeReconciled, metav1.ConditionFalse, ReasonComponentBuildFailed, err.Error())
@@ -281,7 +293,7 @@ func (r *CrossplaneReconciler) doReconcileComponents(ctx context.Context, mcpCli
 	rr.SmartRequeue = ctrlutils.SR_BACKOFF
 }
 
-func (r *CrossplaneReconciler) doDeleteComponents(ctx context.Context, mcpClient client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig, rr *ctrlutils.ReconcileResult[*v1alpha1.Crossplane]) {
+func (r *CrossplaneReconciler) doDeleteComponents(ctx context.Context, mcpClient client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig, resolver discovery.Resolver, rr *ctrlutils.ReconcileResult[*v1alpha1.Crossplane]) {
 	log := log.FromContext(ctx)
 
 	if !r.hasFinalizer(xp, FinalizerComponents) {
@@ -289,7 +301,7 @@ func (r *CrossplaneReconciler) doDeleteComponents(ctx context.Context, mcpClient
 		return
 	}
 
-	componentConditions, err := r.deleteControlPlaneComponents(ctx, mcpClient, xp, pc)
+	componentConditions, err := r.deleteControlPlaneComponents(ctx, mcpClient, xp, pc, resolver)
 	rr.Conditions = append(rr.Conditions, componentConditions...)
 
 	if errors.Is(err, errComponentRemaining) {
@@ -338,9 +350,8 @@ func (r *CrossplaneReconciler) doCleanupClusterAccess(ctx context.Context, req c
 	}
 }
 
-func (r *CrossplaneReconciler) setupReconciliationContext(ctx context.Context, req ctrl.Request, providerConfig *v1alpha1.ProviderConfig) (context.Context, error) {
-	// Handle ProviderConfig as ReleaseChannel
-	resolverFn := r.GetResolverFunc(providerConfig)
+func (r *CrossplaneReconciler) setupReconciliationContext(ctx context.Context, req ctrl.Request, resolver discovery.Resolver, providerConfig *v1alpha1.ProviderConfig) (context.Context, error) {
+	resolverFn := r.GetResolverFunc(ctx, resolver, providerConfig.Spec.RepositoryOverride)
 	ctx = rcontext.WithVersionResolver(ctx, resolverFn)
 
 	// ensure namespace on platform cluster
@@ -403,19 +414,19 @@ func (r *CrossplaneReconciler) setupFluxKubeconfig(ctx context.Context, mcpAcces
 }
 
 //nolint:gocyclo
-func (r *CrossplaneReconciler) deleteControlPlaneComponents(ctx context.Context, mcpClient client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig) ([]metav1.Condition, error) {
+func (r *CrossplaneReconciler) deleteControlPlaneComponents(ctx context.Context, mcpClient client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig, resolver discovery.Resolver) ([]metav1.Condition, error) {
 	// Use a tolerant version resolver during deletion: if a version is unknown,
 	// return a placeholder so that components can still build their resource objects
 	// (the Juggler identifies resources by name, not by URL content).
-	ctx = rcontext.WithVersionResolver(ctx, tolerantResolverFunc(r.GetResolverFunc(pc)))
+	ctx = rcontext.WithVersionResolver(ctx, tolerantResolverFunc(r.GetResolverFunc(ctx, resolver, pc.Spec.RepositoryOverride)))
 
 	// Phase 1: Delete providers and functions while Crossplane is still running.
 	// Crossplane must be running to process Provider/Function finalizers; its PreUninstall
 	// hook refuses to uninstall while Provider/ProviderRevision/Function/FunctionRevision resources exist.
 	if len(xp.Spec.Providers) > 0 || len(xp.Spec.Functions) > 0 {
 		phase1Comps := make([]juggler.Component, 0, len(xp.Spec.Providers)+len(xp.Spec.Functions))
-		phase1Comps = append(phase1Comps, buildProviderComponents(xp, pc)...)
-		phase1Comps = append(phase1Comps, buildFunctionComponents(xp, pc)...)
+		phase1Comps = append(phase1Comps, buildProviderComponents(xp)...)
+		phase1Comps = append(phase1Comps, buildFunctionComponents(xp)...)
 		conditions, remaining, err := r.deleteComponents(ctx, mcpClient, xp, phase1Comps, false)
 		if err != nil {
 			return nil, err
@@ -437,7 +448,11 @@ func (r *CrossplaneReconciler) deleteControlPlaneComponents(ctx context.Context,
 	}
 
 	// Phase 2: All providers and functions are gone — delete everything else (Crossplane, secrets, DRC).
-	comps, err := buildComponents(ctx, r.PlatformCluster.Client(), xp, pc, false)
+	credRef, err := resolver.Credentials(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch credentials: %w", err)
+	}
+	comps, err := buildComponents(ctx, credRef, r.PlatformCluster.Client(), xp, pc, r.ProviderNamespace, false)
 	if err != nil {
 		return nil, errors.Join(errors.New("failed to build components for Crossplane instance"), err)
 	}
@@ -509,44 +524,30 @@ func hasFunctionRevisions(ctx context.Context, mcpClient client.Client) (bool, e
 	return len(list.Items) > 0, nil
 }
 
-func buildProviderComponents(xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig) []juggler.Component {
+func buildProviderComponents(xp *v1alpha1.Crossplane) []juggler.Component {
 	comps := make([]juggler.Component, 0, len(xp.Spec.Providers))
-	pullSecrets := convertImagePullSecrets(pc.Spec.Providers.ImagePullSecrets)
 	for _, provider := range xp.Spec.Providers {
 		comps = append(comps, &component.CrossplaneProvider{
-			Config:      provider,
-			Enabled:     false,
-			PullSecrets: pullSecrets,
+			Config:  provider,
+			Enabled: false,
 		})
 	}
 	return comps
 }
 
-func buildFunctionComponents(xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig) []juggler.Component {
+func buildFunctionComponents(xp *v1alpha1.Crossplane) []juggler.Component {
 	comps := make([]juggler.Component, 0, len(xp.Spec.Functions))
-	pullSecrets := convertImagePullSecrets(functionImagePullSecrets(pc))
 	for _, function := range xp.Spec.Functions {
 		comps = append(comps, &component.CrossplaneFunction{
-			Config:      function,
-			Enabled:     false,
-			PullSecrets: pullSecrets,
+			Config:  function,
+			Enabled: false,
 		})
 	}
 	return comps
 }
 
-// functionImagePullSecrets returns the image pull secrets for functions.
-// If the functions section has its own secrets, those are used.
-// Otherwise, the provider image pull secrets are used as a fallback.
-func functionImagePullSecrets(pc *v1alpha1.ProviderConfig) []commonapi.LocalObjectReference {
-	if len(pc.Spec.Functions.ImagePullSecrets) > 0 {
-		return pc.Spec.Functions.ImagePullSecrets
-	}
-	return pc.Spec.Providers.ImagePullSecrets
-}
-
-func (r *CrossplaneReconciler) createOrUpdateCrossplaneInstance(ctx context.Context, mcpClient client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig) ([]metav1.Condition, error) {
-	comps, err := buildComponents(ctx, r.PlatformCluster.Client(), xp, pc, true)
+func (r *CrossplaneReconciler) createOrUpdateCrossplaneInstance(ctx context.Context, credRef *corev1.SecretReference, mcpClient client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig) ([]metav1.Condition, error) {
+	comps, err := buildComponents(ctx, credRef, r.PlatformCluster.Client(), xp, pc, r.ProviderNamespace, true)
 	if err != nil {
 		return nil, errors.Join(errors.New("failed to build components for Crossplane instance"), err)
 	}
@@ -599,41 +600,34 @@ func (r *CrossplaneReconciler) newJuggler(ctx context.Context, mcpClient client.
 // buildComponents builds the components for the Crossplane instance based on its spec and the ProviderConfig.
 //
 //nolint:gocyclo
-func buildComponents(ctx context.Context, client client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig, enabled bool) ([]juggler.Component, error) {
+func buildComponents(ctx context.Context, credRef *corev1.SecretReference, client client.Client, xp *v1alpha1.Crossplane, pc *v1alpha1.ProviderConfig, podNS string, enabled bool) ([]juggler.Component, error) {
 	comps := make([]juggler.Component, 0)
 
-	podNs := os.Getenv(openmcpconsts.EnvVariablePodNamespace)
-	if podNs == "" {
-		return nil, fmt.Errorf("environment variable %s not set - cannot determine source namespace for secrets", openmcpconsts.EnvVariablePodNamespace)
-	}
-
-	xpHelmChartPullSecret, err := extractHelmChartPullSecretForVersion(xp.Spec.Version, pc.Spec.CrossplaneVersions)
-	if err != nil && enabled {
-		return nil, err
-	}
-	xpContainerImagePullSecrets := discoverCrossplaneImagePullSecrets(xp.Spec, pc.Spec.CrossplaneVersions)
-
-	prefixedChartPullSecret, err := prefixChartPullSecretName(xpHelmChartPullSecret)
+	prefixedChartPullSecret, err := prefixChartPullSecretName(credRef)
 	if err != nil {
 		return nil, err
+	}
+
+	var imagePullSecretNames []string
+	var imagePullSecrets []corev1.LocalObjectReference
+	if credRef != nil && credRef.Name != "" {
+		imagePullSecretNames = []string{credRef.Name}
+		imagePullSecrets = []corev1.LocalObjectReference{{Name: credRef.Name}}
 	}
 
 	xpComp := &component.Crossplane{
 		Enabled:              enabled,
 		Config:               &xp.Spec,
 		ChartPullSecretName:  prefixedChartPullSecret,
-		ImagePullSecretNames: extractSecretNames(xpContainerImagePullSecrets),
+		ImagePullSecretNames: imagePullSecretNames,
+		RepositoryOverride:   pc.Spec.RepositoryOverride,
 		CABundleRef:          pc.Spec.CABundleRef,
 	}
 	comps = append(comps, xpComp)
 
-	secretComps, err := buildAllSecretComponents(ctx, client, xpComp.IsEnabled(), xpHelmChartPullSecret, prefixedChartPullSecret, xpContainerImagePullSecrets, podNs, pc)
-	if err != nil {
-		return nil, err
-	}
-	comps = append(comps, secretComps...)
+	comps = append(comps, buildAllSecretComponents(ctx, client, xpComp.IsEnabled(), credRef, prefixedChartPullSecret)...)
 
-	cm := createCustomCAConfigMap(client, podNs, pc, xpComp.IsEnabled())
+	cm := createCustomCAConfigMap(client, podNS, pc, xpComp.IsEnabled())
 	if cm != nil {
 		comps = append(comps, cm)
 	}
@@ -648,11 +642,6 @@ func buildComponents(ctx context.Context, client client.Client, xp *v1alpha1.Cro
 	comps = append(comps, defaultDRC)
 
 	if xp.Spec.Providers != nil {
-		if len(pc.Spec.Providers.AvailableProviders) == 0 {
-			return nil, errors.New("providers are specified in Crossplane instance but no available providers configured in ProviderConfig")
-		}
-
-		pullSecrets := convertImagePullSecrets(pc.Spec.Providers.ImagePullSecrets)
 		for _, provider := range xp.Spec.Providers {
 			drc := &component.DeploymentRuntimeConfig{
 				Enabled: xpComp.IsEnabled(),
@@ -669,17 +658,12 @@ func buildComponents(ctx context.Context, client client.Client, xp *v1alpha1.Cro
 			comps = append(comps, drc, &component.CrossplaneProvider{
 				Config:      provider,
 				Enabled:     xpComp.IsEnabled(),
-				PullSecrets: pullSecrets,
+				PullSecrets: imagePullSecrets,
 			})
 		}
 	}
 
 	if xp.Spec.Functions != nil {
-		if len(pc.Spec.Functions.AvailableFunctions) == 0 {
-			return nil, errors.New("functions are specified in Crossplane instance but no available functions configured in ProviderConfig")
-		}
-
-		pullSecrets := convertImagePullSecrets(functionImagePullSecrets(pc))
 		for _, function := range xp.Spec.Functions {
 			drc := &component.DeploymentRuntimeConfig{
 				Enabled: xpComp.IsEnabled(),
@@ -696,14 +680,14 @@ func buildComponents(ctx context.Context, client client.Client, xp *v1alpha1.Cro
 			comps = append(comps, drc, &component.CrossplaneFunction{
 				Config:      function,
 				Enabled:     xpComp.IsEnabled(),
-				PullSecrets: pullSecrets,
+				PullSecrets: imagePullSecrets,
 			})
 		}
 	}
 	return comps, nil
 }
 
-func prefixChartPullSecretName(ref *commonapi.LocalObjectReference) (string, error) {
+func prefixChartPullSecretName(ref *corev1.SecretReference) (string, error) {
 	if ref == nil || ref.Name == "" {
 		return "", nil
 	}
@@ -714,27 +698,24 @@ func prefixChartPullSecretName(ref *commonapi.LocalObjectReference) (string, err
 	return name, nil
 }
 
-func buildAllSecretComponents(ctx context.Context, cl client.Client, enabled bool, chartPullSecret *commonapi.LocalObjectReference, prefixedChartPullSecret string, imagePullSecrets []commonapi.LocalObjectReference, podNs string, pc *v1alpha1.ProviderConfig) ([]juggler.Component, error) {
-	comps := make([]juggler.Component, 0)
-	comps = appendDistinct(comps, buildSecretsComponents(cl, imagePullSecrets, podNs, component.CrossplaneNamespace, enabled)...)
-	comps = appendDistinct(comps, buildSecretsComponents(cl, pc.Spec.Providers.ImagePullSecrets, podNs, component.CrossplaneNamespace, enabled)...)
-	comps = appendDistinct(comps, buildSecretsComponents(cl, functionImagePullSecrets(pc), podNs, component.CrossplaneNamespace, enabled)...)
-
-	if chartPullSecret != nil && chartPullSecret.Name != "" {
-		comps = append(comps, &component.PlatformSecret{
-			SourceClient: cl,
-			Source: types.NamespacedName{
-				Name:      chartPullSecret.Name,
-				Namespace: podNs,
-			},
-			Target: types.NamespacedName{
-				Name:      prefixedChartPullSecret,
-				Namespace: rcontext.TenantNamespace(ctx),
-			},
-			Enabled: enabled,
-		})
+func buildAllSecretComponents(ctx context.Context, cl client.Client, enabled bool, credRef *corev1.SecretReference, prefixedChartPullSecret string) []juggler.Component {
+	if credRef == nil || credRef.Name == "" {
+		return nil
 	}
-	return comps, nil
+	return []juggler.Component{
+		&component.Secret{
+			SourceClient: cl,
+			Source:       types.NamespacedName{Name: credRef.Name, Namespace: credRef.Namespace},
+			Target:       types.NamespacedName{Name: credRef.Name, Namespace: component.CrossplaneNamespace},
+			Enabled:      enabled,
+		},
+		&component.PlatformSecret{
+			SourceClient: cl,
+			Source:       types.NamespacedName{Name: credRef.Name, Namespace: credRef.Namespace},
+			Target:       types.NamespacedName{Name: prefixedChartPullSecret, Namespace: rcontext.TenantNamespace(ctx)},
+			Enabled:      enabled,
+		},
+	}
 }
 
 func createCustomCAConfigMap(client client.Client, podNs string, pc *v1alpha1.ProviderConfig, enabled bool) juggler.Component {
@@ -765,128 +746,6 @@ func configureDRCForCustomCA(drc *component.DeploymentRuntimeConfig, pc *v1alpha
 			Key: pc.Spec.CABundleRef.Key,
 		})
 	}
-}
-
-func appendDistinct(slice []juggler.Component, elems ...juggler.Component) []juggler.Component {
-	for _, elem := range elems {
-		found := false
-		for _, existing := range slice {
-			// Check if components are the same based on their target name and namespace
-			if getComponentKey(existing) == getComponentKey(elem) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			slice = append(slice, elem)
-		}
-	}
-	return slice
-}
-
-func getComponentKey(comp juggler.Component) string {
-	// For secret components, create a unique key based on target name and namespace
-	switch c := comp.(type) {
-	case *component.Secret:
-		return c.Target.Namespace + "/" + c.Target.Name
-	case *component.PlatformSecret:
-		return c.Target.Namespace + "/" + c.Target.Name
-	default:
-		// For other component types, use the component name
-		return comp.GetName()
-	}
-}
-
-func buildSecretsComponents(c client.Client, secretRefs []commonapi.LocalObjectReference, sourceNamespace string, targetNamespace string, enabled bool) []juggler.Component {
-	secrets := make([]juggler.Component, 0, len(secretRefs))
-	for _, ps := range secretRefs {
-		if ps.Name == "" {
-			continue
-		}
-		secret := &component.Secret{
-			SourceClient: c,
-			Source: types.NamespacedName{
-				Name:      ps.Name,
-				Namespace: sourceNamespace,
-			},
-			Target: types.NamespacedName{
-				Name:      ps.Name,
-				Namespace: targetNamespace,
-			},
-			Enabled: enabled,
-		}
-		secrets = append(secrets, secret)
-	}
-	return secrets
-}
-
-func convertImagePullSecrets(secrets []commonapi.LocalObjectReference) []corev1.LocalObjectReference {
-	if secrets == nil {
-		return nil
-	}
-	result := make([]corev1.LocalObjectReference, len(secrets))
-	for i, secret := range secrets {
-		result[i] = corev1.LocalObjectReference{
-			Name: secret.Name,
-		}
-	}
-	return result
-}
-
-// extractSecretNames extracts the names from a slice of LocalObjectReference
-func extractSecretNames(secrets []commonapi.LocalObjectReference) []string {
-	if len(secrets) == 0 {
-		return nil
-	}
-	result := make([]string, 0, len(secrets))
-	for _, secret := range secrets {
-		if secret.Name != "" {
-			result = append(result, secret.Name)
-		}
-	}
-	return result
-}
-
-// deduplicateSecretRefs removes duplicate secret references based on name
-func deduplicateSecretRefs(secrets []commonapi.LocalObjectReference) []commonapi.LocalObjectReference {
-	if len(secrets) == 0 {
-		return nil
-	}
-
-	seen := make(map[string]bool)
-	result := []commonapi.LocalObjectReference{}
-
-	for _, secret := range secrets {
-		if secret.Name != "" && !seen[secret.Name] {
-			seen[secret.Name] = true
-			result = append(result, secret)
-		}
-	}
-
-	return result
-}
-
-func extractHelmChartPullSecretForVersion(targetVersion string, xpversions []v1alpha1.CrossplaneVersion) (*commonapi.LocalObjectReference, error) {
-	for _, v := range xpversions {
-		if targetVersion == v.Version {
-			return &v.Chart.SecretRef, nil
-		}
-	}
-	available := make([]string, 0, len(xpversions))
-	for _, v := range xpversions {
-		available = append(available, v.Version)
-	}
-	return nil, fmt.Errorf("%w: requested version %q is not available, set spec.version to one of: %v", errutils.ErrInvalidUserInput, targetVersion, available)
-}
-
-func discoverCrossplaneImagePullSecrets(spec v1alpha1.CrossplaneSpec, xpversions []v1alpha1.CrossplaneVersion) []commonapi.LocalObjectReference {
-	secrets := make([]commonapi.LocalObjectReference, 0, len(xpversions))
-	for _, v := range xpversions {
-		if spec.Version == v.Version && v.Image != nil {
-			secrets = append(secrets, v.Image.SecretRef)
-		}
-	}
-	return deduplicateSecretRefs(secrets)
 }
 
 func (r *CrossplaneReconciler) registerReconcilers(juggler *juggler.Juggler, logger logr.Logger, mcpClient client.Client) {
@@ -941,7 +800,7 @@ func (r *CrossplaneReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			handler.TypedEnqueueRequestsFromMapFunc(r.mapSecretToRequests),
 			ctrlutils.ToTypedPredicate[*corev1.Secret](
 				predicate.NewPredicateFuncs(func(obj client.Object) bool {
-					return obj.GetNamespace() == r.SecretsNamespace
+					return obj.GetNamespace() == r.ProviderNamespace
 				}),
 			),
 		)).
@@ -951,13 +810,23 @@ func (r *CrossplaneReconciler) SetupWithManager(mgr ctrl.Manager) error {
 func (r *CrossplaneReconciler) mapSecretToRequests(ctx context.Context, secret *corev1.Secret) []ctrl.Request {
 	log := log.FromContext(ctx)
 
-	providerConfig := &v1alpha1.ProviderConfig{}
-	if err := r.PlatformCluster.Client().Get(ctx, types.NamespacedName{Name: r.ProviderName}, providerConfig); err != nil {
-		log.Error(err, "failed to get ProviderConfig while mapping secret")
+	pc := &v1alpha1.ProviderConfig{}
+	if err := r.PlatformCluster.Client().Get(ctx, types.NamespacedName{Name: r.ProviderName}, pc); err != nil {
+		if !apierrors.IsNotFound(err) {
+			log.Error(err, "failed to get ProviderConfig while mapping secret")
+		}
 		return nil
 	}
 
-	if !isSecretReferencedInProviderConfig(providerConfig, secret.Name) {
+	resolver := sputils.NewResolver(pc, r.PlatformCluster, r.ProviderName, r.ProviderNamespace)
+
+	credRef, err := resolver.Credentials(ctx)
+	if err != nil || credRef == nil {
+		log.Error(err, "failed to resolve Credentials")
+		return nil
+	}
+
+	if secret.GetName() != credRef.Name || secret.GetNamespace() != credRef.Namespace {
 		return nil
 	}
 
@@ -967,7 +836,7 @@ func (r *CrossplaneReconciler) mapSecretToRequests(ctx context.Context, secret *
 		return nil
 	}
 
-	log.Info("Source secret changed, triggering reconciliation", "secret", secret.Name)
+	log.Info("Source secret changed, triggering reconciliation for all Crossplane instances")
 
 	requests := make([]ctrl.Request, 0, len(crossplanesList.Items))
 	for _, crossplaneInstance := range crossplanesList.Items {
@@ -976,28 +845,6 @@ func (r *CrossplaneReconciler) mapSecretToRequests(ctx context.Context, secret *
 		})
 	}
 	return requests
-}
-
-func isSecretReferencedInProviderConfig(pc *v1alpha1.ProviderConfig, secretName string) bool {
-	for _, versions := range pc.Spec.CrossplaneVersions {
-		if versions.Chart.SecretRef.Name == secretName {
-			return true
-		}
-		if versions.Image != nil && versions.Image.SecretRef.Name == secretName {
-			return true
-		}
-	}
-	for _, pullSecret := range pc.Spec.Providers.ImagePullSecrets {
-		if pullSecret.Name == secretName {
-			return true
-		}
-	}
-	for _, pullSecret := range functionImagePullSecrets(pc) {
-		if pullSecret.Name == secretName {
-			return true
-		}
-	}
-	return false
 }
 
 func getMCPPermissions() []clustersv1alpha1.PermissionsRequest {
@@ -1025,79 +872,98 @@ func getMCPRoleRefs() []commonapi.RoleRef {
 	}
 }
 
-// normalizeVersion strips a leading v from a version string.
-func normalizeVersion(version string) string {
-	return strings.TrimPrefix(version, "v")
-}
+const (
+	discoveryIDCrossplane = "crossplane"
+	discoveryIDProviders  = "providers"
+	discoveryIDFunctions  = "functions"
+)
 
-// GetResolverFunc is used to verify if the Crossplane instance configuration with its providers and functions is valid.
-// It checks the name and versions against the configured v1alpha1.ProviderConfig on the Platform cluster.
-// The function returns a v1beta1.VersionResolverFn that can be used to resolve the versions later in the reconcile loop.
+// GetResolverFunc returns a VersionResolverFn that resolves component versions via OCM discovery.
 //
 //nolint:gocyclo
-func (r *CrossplaneReconciler) GetResolverFunc(providerConfig *v1alpha1.ProviderConfig) v1beta1.VersionResolverFn {
+func (r *CrossplaneReconciler) GetResolverFunc(ctx context.Context, resolver discovery.Resolver, repositoryOverride string) v1beta1.VersionResolverFn {
 	return func(componentName string, version string) (v1beta1.ComponentVersion, error) {
-		// Check if Crossplane is installable
 		if componentName == component.CrossplaneRelease {
-			for _, availableVersion := range providerConfig.Spec.CrossplaneVersions {
-				if availableVersion.Version == version {
-					dockerRef := ""
-					if availableVersion.Image != nil {
-						dockerRef = availableVersion.Image.URL
-					}
-					return v1beta1.ComponentVersion{
-						OCIURL:    availableVersion.Chart.URL, // format: <image-location>:<version>
-						DockerRef: dockerRef,                  // format: <image-location>:<version>, empty if not specified
-						Version:   version,
-					}, nil
+			dockerRef := ""
+
+			chartURL, err := resolver.AccessURL(ctx, discoveryIDCrossplane, discovery.TypeChart, version)
+			if errors.Is(err, discovery.ErrComponentNotFound) {
+				available, err := resolver.ListComponentVersions(ctx, discoveryIDCrossplane)
+				if err != nil {
+					return v1beta1.ComponentVersion{}, fmt.Errorf("failed to list versions for component %q: %w", componentName, err)
 				}
+				return v1beta1.ComponentVersion{}, fmt.Errorf("%w: crossplane version %q is not available, available versions: %v", errutils.ErrInvalidUserInput, version, available)
 			}
-			available := make([]string, 0, len(providerConfig.Spec.CrossplaneVersions))
-			for _, v := range providerConfig.Spec.CrossplaneVersions {
-				available = append(available, v.Version)
+			if err != nil {
+				return v1beta1.ComponentVersion{}, fmt.Errorf("could not resolve crossplane chart resource: %w", err)
 			}
-			return v1beta1.ComponentVersion{}, fmt.Errorf("%w: requested version %q is not available, available versions: %v", errutils.ErrInvalidUserInput, version, available)
+			return v1beta1.ComponentVersion{
+				OCIURL:    chartURL,
+				DockerRef: dockerRef,
+				Version:   version,
+			}, nil
 		}
 
-		// Check if Provider is installable
-		var availableVersions []string
-		for _, provider := range providerConfig.Spec.Providers.AvailableProviders {
-			if componentName == provider.Name {
-				for _, configuredVersion := range provider.Versions {
-					if normalizeVersion(configuredVersion) == normalizeVersion(version) {
-						return v1beta1.ComponentVersion{
-							DockerRef: provider.Package + ":" + configuredVersion, // format: <image-location>:<version>
-							Version:   configuredVersion,
-						}, nil
-					}
-				}
-				availableVersions = append(availableVersions, provider.Versions...)
+		if imageURL, err := resolver.AccessURL(ctx, discoveryIDProviders, discovery.TypeImage, version, discovery.WithComponentLabel(componentName)); err == nil {
+			oImageURL, err := overrideRepository(imageURL, repositoryOverride)
+			if err != nil {
+				return v1beta1.ComponentVersion{}, fmt.Errorf("failed to override imageURL %q with repository %q: %w", imageURL, repositoryOverride, err)
 			}
+			return v1beta1.ComponentVersion{
+				DockerRef: oImageURL,
+				Version:   version,
+			}, nil
+		} else if !errors.Is(err, discovery.ErrComponentNotFound) && !errors.Is(err, discovery.ErrResourceNotFound) {
+			return v1beta1.ComponentVersion{}, fmt.Errorf("could not resolve provider image resource: %w", err)
 		}
-		if len(availableVersions) > 0 {
-			return v1beta1.ComponentVersion{}, fmt.Errorf("%w: requested version %q for provider %q is not available, available versions: %v", errutils.ErrInvalidUserInput, version, componentName, availableVersions)
+		available, err := resolver.ListComponentVersions(ctx, discoveryIDProviders, discovery.WithComponentLabel(componentName))
+		if err != nil {
+			return v1beta1.ComponentVersion{}, fmt.Errorf("failed to list versions for component %q: %w", componentName, err)
+		}
+		if len(available) > 0 {
+			return v1beta1.ComponentVersion{}, fmt.Errorf("%w: component %q version %q is not available, available versions: %v", errutils.ErrInvalidUserInput, componentName, version, available)
 		}
 
-		// Check if Function is installable
-		var availableFunctionVersions []string
-		for _, function := range providerConfig.Spec.Functions.AvailableFunctions {
-			if componentName == function.Name {
-				for _, configuredVersion := range function.Versions {
-					if normalizeVersion(configuredVersion) == normalizeVersion(version) {
-						return v1beta1.ComponentVersion{
-							DockerRef: function.Package + ":" + configuredVersion, // format: <image-location>:<version>
-							Version:   configuredVersion,
-						}, nil
-					}
-				}
-				availableFunctionVersions = append(availableFunctionVersions, function.Versions...)
+		if imageURL, err := resolver.AccessURL(ctx, discoveryIDFunctions, discovery.TypeImage, version, discovery.WithComponentLabel(componentName)); err == nil {
+			oImageURL, err := overrideRepository(imageURL, repositoryOverride)
+			if err != nil {
+				return v1beta1.ComponentVersion{}, fmt.Errorf("failed to override imageURL %q with repository %q: %w", imageURL, repositoryOverride, err)
 			}
+			return v1beta1.ComponentVersion{
+				DockerRef: oImageURL,
+				Version:   version,
+			}, nil
+		} else if !errors.Is(err, discovery.ErrComponentNotFound) && !errors.Is(err, discovery.ErrResourceNotFound) {
+			return v1beta1.ComponentVersion{}, fmt.Errorf("could not resolve function image resource: %w", err)
 		}
-		if len(availableFunctionVersions) > 0 {
-			return v1beta1.ComponentVersion{}, fmt.Errorf("%w: requested version %q for function %q is not available, available versions: %v", errutils.ErrInvalidUserInput, version, componentName, availableFunctionVersions)
+		available, err = resolver.ListComponentVersions(ctx, discoveryIDFunctions, discovery.WithComponentLabel(componentName))
+		if err != nil {
+			return v1beta1.ComponentVersion{}, fmt.Errorf("failed to list versions for component %q: %w", componentName, err)
 		}
-		return v1beta1.ComponentVersion{}, fmt.Errorf("%w: component %q is not available in the ProviderConfig", errutils.ErrInvalidUserInput, componentName)
+		return v1beta1.ComponentVersion{}, fmt.Errorf("%w: component %q version %q is not available, available versions: %v", errutils.ErrInvalidUserInput, componentName, version, available)
 	}
+}
+
+// overrideRepository rewrites imageURL to live under repositoryOverride, keeping only the
+// images final path segment plus its tag and/or digest. It returns imageURL unchanged when
+// repositoryOverride is empty.
+func overrideRepository(imageURL, repositoryOverride string) (string, error) {
+	if repositoryOverride == "" {
+		return imageURL, nil
+	}
+	imageName, tag, digest, err := image.ParseImage(imageURL)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse imageUrl %q: %w", imageURL, err)
+	}
+	name := imageName[strings.LastIndex(imageName, "/")+1:]
+	result := strings.TrimSuffix(repositoryOverride, "/") + "/" + name
+	if tag != "" {
+		result += ":" + tag
+	}
+	if digest != "" {
+		result += "@" + digest
+	}
+	return result, nil
 }
 
 const placeholderOCIURL = "placeholder:deletion"
