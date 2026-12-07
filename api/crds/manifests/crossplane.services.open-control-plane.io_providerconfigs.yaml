@@ -144,8 +144,13 @@ spec:
                           description: Package is the package name of the provider.
                           type: string
                         pollInterval:
-                          description: The PollInterval for the provider
+                          description: The PollInterval for the provider. Must be
+                            at least 1m.
+                          format: duration
                           type: string
+                          x-kubernetes-validations:
+                          - message: pollInterval must be at least 1m
+                            rule: duration(self) >= duration('1m')
                         versions:
                           description: Version of the provider to install.
                           items:

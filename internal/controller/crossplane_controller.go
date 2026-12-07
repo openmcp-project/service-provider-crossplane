@@ -737,8 +737,10 @@ func prefixChartPullSecretName(ref *commonapi.LocalObjectReference) (string, err
 func pollIntervalForProvider(pc *v1alpha1.ProviderConfig, name string) *metav1.Duration {
 	for _, ap := range pc.Spec.Providers.AvailableProviders {
 		if ap.Name == name && ap.PollInterval != nil {
-			pi := ap.PollInterval
-			return pi
+			if ap.PollInterval.Duration < time.Minute {
+				return &metav1.Duration{Duration: time.Minute}
+			}
+			return ap.PollInterval
 		}
 	}
 	return nil

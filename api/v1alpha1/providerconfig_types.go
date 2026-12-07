@@ -37,8 +37,10 @@ type AvailableCrossplaneProvider struct {
 	// +kubebuilder:validation:Required
 	Package string `json:"package"`
 
-	// The PollInterval for the provider
+	// The PollInterval for the provider. Must be at least 1m.
 	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Format=duration
+	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="pollInterval must be at least 1m"
 	PollInterval *metav1.Duration `json:"pollInterval,omitempty"`
 }
 
