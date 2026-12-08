@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	crossplanev1beta1 "github.com/crossplane/crossplane/apis/v2/pkg/v1beta1"
 	"golang.org/x/text/cases"
@@ -96,17 +95,6 @@ func setArgs(drcSpec *crossplanev1beta1.DeploymentRuntimeConfigSpec, args []stri
 	}
 	containers[idx].Args = args
 	drcSpec.DeploymentTemplate.Spec.Template.Spec.Containers = containers
-}
-
-// existingPollArg returns true if there is a --poll flag among the arguments.
-func existingPollArg(args []string) bool {
-	for _, arg := range args {
-		_, ok := strings.CutPrefix(arg, "--poll=")
-		if ok {
-			return true
-		}
-	}
-	return false
 }
 
 // OrphanDetectorContext implements object.OrphanedObjectsDetector.
