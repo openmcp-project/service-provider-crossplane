@@ -137,20 +137,20 @@ spec:
                         for Crossplane providers in a ProviderConfig of the Service
                         Provider Crossplane.
                       properties:
+                        initialPollInterval:
+                          description: The initial poll interval for the provider.
+                            Must be at least 1m.
+                          format: duration
+                          type: string
+                          x-kubernetes-validations:
+                          - message: initialPollInterval must be at least 1m
+                            rule: duration(self) >= duration('1m')
                         name:
                           description: Name of the provider.
                           type: string
                         package:
                           description: Package is the package name of the provider.
                           type: string
-                        pollInterval:
-                          description: The PollInterval for the provider. Must be
-                            at least 1m.
-                          format: duration
-                          type: string
-                          x-kubernetes-validations:
-                          - message: pollInterval must be at least 1m
-                            rule: duration(self) >= duration('1m')
                         versions:
                           description: Version of the provider to install.
                           items:

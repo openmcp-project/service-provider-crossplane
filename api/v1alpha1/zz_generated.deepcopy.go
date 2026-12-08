@@ -39,8 +39,8 @@ func (in *AvailableCrossplaneProvider) DeepCopyInto(out *AvailableCrossplaneProv
 		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
-	if in.PollInterval != nil {
-		in, out := &in.PollInterval, &out.PollInterval
+	if in.InitialPollInterval != nil {
+		in, out := &in.InitialPollInterval, &out.InitialPollInterval
 		*out = new(v1.Duration)
 		**out = **in
 	}

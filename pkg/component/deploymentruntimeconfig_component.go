@@ -10,7 +10,7 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 	appsv1 "k8s.io/api/apps/v1"
-	v1 "k8s.io/api/core/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -49,7 +49,7 @@ func (d *DeploymentRuntimeConfig) ReconcileObject(_ context.Context, obj client.
 	utils.SetManagedBy(drc)
 	args := getArgs(drc)
 
-	if drc.GetResourceVersion() == "" && !existingPollArg(args) && d.PollInterval != nil {
+	if drc.GetResourceVersion() == "" && d.PollInterval != nil {
 		setArgs(d.Config, []string{fmt.Sprintf("--poll=%s", d.PollInterval.Duration)})
 	} else {
 		setArgs(d.Config, args)
@@ -75,7 +75,7 @@ func getArgs(drc *crossplanev1beta1.DeploymentRuntimeConfig) []string {
 	return nil
 }
 
-// setsArgs sets the passed args on the package-runtime container.
+// setArgs sets the passed args on the package-runtime container.
 func setArgs(drcSpec *crossplanev1beta1.DeploymentRuntimeConfigSpec, args []string) {
 	if drcSpec == nil || args == nil {
 		return
@@ -87,11 +87,11 @@ func setArgs(drcSpec *crossplanev1beta1.DeploymentRuntimeConfigSpec, args []stri
 		drcSpec.DeploymentTemplate.Spec = &appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{}}
 	}
 	containers := drcSpec.DeploymentTemplate.Spec.Template.Spec.Containers
-	idx := slices.IndexFunc(containers, func(c v1.Container) bool {
+	idx := slices.IndexFunc(containers, func(c corev1.Container) bool {
 		return c.Name == "package-runtime"
 	})
 	if idx == -1 {
-		containers = append(containers, v1.Container{Name: "package-runtime"})
+		containers = append(containers, corev1.Container{Name: "package-runtime"})
 		idx = len(containers) - 1
 	}
 	containers[idx].Args = args
