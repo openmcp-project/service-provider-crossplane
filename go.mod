@@ -9,11 +9,11 @@ require (
 	github.com/fluxcd/pkg/apis/meta v1.40.0
 	github.com/fluxcd/source-controller/api v1.10.2
 	github.com/go-logr/logr v1.4.4
-	github.com/openmcp-project/control-plane-operator v0.5.9
+	github.com/openmcp-project/control-plane-operator v0.5.10
 	github.com/openmcp-project/controller-utils v0.35.0
-	github.com/openmcp-project/openmcp-operator/api v1.4.5
-	github.com/openmcp-project/openmcp-operator/lib v1.4.5
-	github.com/openmcp-project/openmcp-testing v1.4.2
+	github.com/openmcp-project/openmcp-operator/api v1.4.6
+	github.com/openmcp-project/openmcp-operator/lib v1.4.6
+	github.com/openmcp-project/openmcp-testing v1.5.0
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/text v0.44.0
