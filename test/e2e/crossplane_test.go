@@ -219,7 +219,7 @@ func TestInvalidVersion(t *testing.T) {
 				}
 
 				if err := wait.For(
-					conditionWithMessageContains(obj, onboardingConfig, "Reconciled", corev1.ConditionFalse, invalidVersion),
+					conditionWithMessageContains(obj, onboardingConfig, "CrossplaneReady", corev1.ConditionFalse, invalidVersion),
 					wait.WithTimeout(3*time.Minute),
 				); err != nil {
 					t.Errorf("expected Reconciled=False with available versions in message: %v", err)
@@ -328,7 +328,7 @@ func TestInvalidVersionRecovery(t *testing.T) {
 				}
 
 				if err := wait.For(
-					conditionWithMessageContains(obj, onboardingConfig, "Reconciled", corev1.ConditionFalse, invalidVersion),
+					conditionWithMessageContains(obj, onboardingConfig, "CrossplaneReady", corev1.ConditionFalse, invalidVersion),
 					wait.WithTimeout(3*time.Minute),
 				); err != nil {
 					t.Errorf("expected Reconciled=False with available versions in message: %v", err)

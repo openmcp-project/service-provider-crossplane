@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/e2e-framework/pkg/env"
 	"sigs.k8s.io/e2e-framework/pkg/envconf"
 
+	discoverytesting "github.com/openmcp-project/openmcp-testing/pkg/discovery"
 	"github.com/openmcp-project/openmcp-testing/pkg/providers"
 	"github.com/openmcp-project/openmcp-testing/pkg/setup"
 	"github.com/openmcp-project/openmcp-testing/pkg/setup/extensions"
@@ -42,6 +43,37 @@ func TestMain(m *testing.M) {
 				Name:               "crossplane",
 				Image:              fmt.Sprintf("ghcr.io/openmcp-project/images/service-provider-crossplane:%s", version),
 				LoadImageToCluster: true,
+			},
+		},
+		Discovery: []discoverytesting.DiscoverySetup{
+			{
+				Provider: "crossplane",
+				Discoveries: map[string]discoverytesting.DiscoveryEntry{
+					"crossplane": {
+						Components: []discoverytesting.ComponentInput{{
+							Version:        "v1.20.5",
+							ChartAccessURL: "ghcr.io/openmcp-project/service-provider-crossplane/e2e/crossplane:1.20.5",
+						}},
+					},
+					"providers": {
+						Components: []discoverytesting.ComponentInput{
+							{
+								Name:           "provider-btp",
+								Version:        "v1.9.0",
+								ImageAccessURL: "ghcr.io/sap/crossplane-provider-btp/crossplane/provider-btp:v1.9.0",
+							},
+						},
+					},
+					"functions": {
+						Components: []discoverytesting.ComponentInput{
+							{
+								Name:           "function-patch-and-transform",
+								Version:        "v0.8.0",
+								ImageAccessURL: "xpkg.upbound.io/crossplane-contrib/function-patch-and-transform:v0.8.0",
+							},
+						},
+					},
+				},
 			},
 		},
 		Extensions: []extensions.Extension{

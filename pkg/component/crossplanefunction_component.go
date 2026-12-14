@@ -44,7 +44,7 @@ func (c *CrossplaneFunction) BuildObjectToReconcile(_ context.Context) (client.O
 func (c *CrossplaneFunction) ReconcileObject(ctx context.Context, obj client.Object) error {
 	versionResolveFn := rcontext.VersionResolver(ctx)
 
-	comp, err := versionResolveFn(crossplane.FunctionNameForFunctionConfig(c.Config), c.Config.Version)
+	comp, err := versionResolveFn(crossplane.ResolverKeyForFunction(c.Config), c.Config.Version)
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,7 @@ func (c *CrossplaneFunction) GetNamespace() string {
 // IsInstallable implements Component.
 func (c *CrossplaneFunction) IsInstallable(ctx context.Context) (bool, error) {
 	rfn := rcontext.VersionResolver(ctx)
-	if _, err := rfn(crossplane.FunctionNameForFunctionConfig(c.Config), c.Config.Version); err != nil {
+	if _, err := rfn(crossplane.ResolverKeyForFunction(c.Config), c.Config.Version); err != nil {
 		return false, err
 	}
 	return true, nil

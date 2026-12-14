@@ -16,6 +16,7 @@ import (
 	"github.com/openmcp-project/control-plane-operator/pkg/juggler"
 
 	"github.com/openmcp-project/service-provider-crossplane/api/v1alpha1"
+	"github.com/openmcp-project/service-provider-crossplane/pkg/crossplane"
 )
 
 var (
@@ -136,13 +137,13 @@ func Test_CrossplaneProvider(t *testing.T) {
 			},
 		},
 		{
-			desc:    "should be allowed with prefix",
+			desc:    "should be allowed when resolver finds the prefixed key",
 			enabled: true,
 			config: &v1alpha1.CrossplaneProviderConfig{
 				Name: "provider-kubernetes",
 			},
 			versionResolver: func(componentName string, channelName string) (v1beta1.ComponentVersion, error) {
-				if componentName == "provider-kubernetes" {
+				if componentName == crossplane.ProviderPrefix+"provider-kubernetes" {
 					return v1beta1.ComponentVersion{}, nil
 				}
 				return v1beta1.ComponentVersion{}, errFake
@@ -154,13 +155,13 @@ func Test_CrossplaneProvider(t *testing.T) {
 			},
 		},
 		{
-			desc:    "should be rejected without prefix",
+			desc:    "should be rejected when the resolver key does not match",
 			enabled: true,
 			config: &v1alpha1.CrossplaneProviderConfig{
 				Name: "kubernetes",
 			},
 			versionResolver: func(componentName string, channelName string) (v1beta1.ComponentVersion, error) {
-				if componentName == "provider-kubernetes" {
+				if componentName == crossplane.ProviderPrefix+"provider-kubernetes" {
 					return v1beta1.ComponentVersion{}, nil
 				}
 				return v1beta1.ComponentVersion{}, errFake

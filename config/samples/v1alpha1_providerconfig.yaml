@@ -3,41 +3,22 @@ kind: ProviderConfig
 metadata:
   name: default
 spec:
-  versions: # mapping of
-    - version: v2.0.2
-      chart:
-        url: "ghcr.io/openmcp-project/openmcp/charts/crossplane:2.0.2"
-        secretRef:
-          name: ghcr
-      image:
-        url: "ghcr.io/openmcp-project/openmcp/images/crossplane:2.0.2"
-        secretRef:
-          name: xyz
-    - version: v1.20.0
-      chart:
-        url: "ghcr.io/openmcp-project/openmcp/charts/crossplane:1.20.0"
-        secretRef:
-          name: ghcr
-      image:
-        url: "ghcr.io/openmcp-project/openmcp/images/crossplane:1.20.0"
-        secretRef:
-          name: xyz
-
+  releasechannel: releasechannel
+  crossplane: {}
   providers:
-    availableProviders:
-      - name: provider-kubernetes
-        package: xpkg.upbound.io/upbound/provider-kubernetes
-        versions:
-          - v0.16.0
-          - v0.15.0
-    imagePullSecretRefs:
-      - name: secretforprivateproviders
-      - name: xyz
-
-  functions:
-    availableFunctions:
-      - name: function-patch-and-transform
-        package: xpkg.upbound.io/crossplane-contrib/function-patch-and-transform
-        versions:
-          - v0.8.0
-    imagePullSecretRefs: []
+      componentSelector:
+        matchLabels:
+          example.org/kind: crossplane-provider
+        matchIdentity:
+          name: example.org/providers/provider-kubernetes
+      resourceSelector:
+        matchLabels:
+          example.org/arch: multi-arch
+      componentMatchLabelKey: example.org/provider-name
+      resourceConfig:
+        image:
+          name: provider-image
+      settings:
+        - name: provider-kubernetes
+          initialPollInterval: 10m
+  functions: {}

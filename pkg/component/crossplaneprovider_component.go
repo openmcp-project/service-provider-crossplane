@@ -45,7 +45,7 @@ func (c *CrossplaneProvider) ReconcileObject(ctx context.Context, obj client.Obj
 	versionResolveFn := rcontext.VersionResolver(ctx)
 
 	// Resolve package and version by provider name
-	comp, err := versionResolveFn(crossplane.ProviderNameForProviderConfig(c.Config), c.Config.Version)
+	comp, err := versionResolveFn(crossplane.ResolverKeyForProvider(c.Config), c.Config.Version)
 	if err != nil {
 		return err
 	}
@@ -113,7 +113,7 @@ func (c *CrossplaneProvider) GetNamespace() string {
 // IsInstallable implements Component.
 func (c *CrossplaneProvider) IsInstallable(ctx context.Context) (bool, error) {
 	rfn := rcontext.VersionResolver(ctx)
-	if _, err := rfn(crossplane.ProviderNameForProviderConfig(c.Config), c.Config.Version); err != nil {
+	if _, err := rfn(crossplane.ResolverKeyForProvider(c.Config), c.Config.Version); err != nil {
 		return false, err
 	}
 	return true, nil

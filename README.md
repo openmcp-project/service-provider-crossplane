@@ -64,7 +64,8 @@ spec:
 ## 📖 Usage
 
 ### Configure a `ProviderConfig`
-A `ProviderConfig` is an API where you can configure an allow-list of Crossplane, provider and function installations in your `ControlPlane`.
+A `ProviderConfig` configures how the service provider **discovers** the installable Crossplane core, providers and functions and their selectable versions from an OCM release channel.
+
 The `ProviderConfig` is stored in the Platform cluster and therefore in the responsibility realm of the platform owner.
 The name of the `ProviderConfig` must match the `--provider-name` argument that is passed to the service provider crossplane operator.
 
@@ -74,50 +75,83 @@ kind: ProviderConfig
 metadata:
   name: crossplane
 spec:
-  versions:
-    - version: v2.0.2
-      chart:
-        url: "ghcr.io/openmcp-project/openmcp/charts/crossplane:2.0.2" # example OCI regsitry URL for Crosslane helm chart
-        secretRef: # optional
-          name: ghcr
-      image:
-        url: "xpkg.crossplane.io/crossplane/crossplane:2.0.2" # currently, upstream location but can be private registry as well
-        secretRef:
-          name: xyz # optional
-    - version: v1.20.0
-      chart:
-        url: "ghcr.io/openmcp-project/openmcp/charts/crossplane:1.20.0" # example OCI regsitry URL for Crosslane helm chart
-        secretRef: # optional
-          name: ghcr
-      image:
-        url: "xpkg.crossplane.io/crossplane/crossplane:1.20.0" # currently, upstream location but can be private registry as well
-        secretRef: # optional
-          name: xyz
+  # Optional: Base OCM component aggregating the discoverable versions. Defaults to "releasechannel".
+  releasechannel: releasechannel
 
-  functions:
-    availableFunctions:
-      - name: function-patch-and-transform
-        package: "xpkg.upbound.io/crossplane-contrib/function-patch-and-transform"
-        versions:
-          - "v0.8.0"
-    imagePullSecretRefs:
-      - name: secretforprivatefunctions
+  # Optional: override the registry images are pulled from (see below).
+  repositoryOverride: myorg.io/mymirror
 
+  # Discovery config per component type. All optional and when omitted, components are selected via the default label conventions.
+  crossplane: {}
+  functions: {}
   providers:
-    availableProviders:
+    # All fields below are optional. Unset fields fall back to the default conventions described in
+    # "Authoring components for the discovery". Both crossplane and functions accept the same discovery fields
+    # (selectorConfig, componentMatchLabelKey, resourceConfig) but settings exists only for providers.
+
+    # Overrides which OCM components (and resources) are pulled into the providers discovery.
+    selectorConfig:
+      # Replaces the default selector `crossplane.services.open-control-plane.io/componentType: providers`.
+      componentSelector:
+        matchLabels:              # components must carry all of these (string-valued) labels
+          example.org/kind: crossplane-provider
+        matchIdentity:            # components whose identity contains all of these key/value pairs
+          name: example.org/providers/provider-kubernetes
+        expression: ""            # CEL expression evaluated per component, must return a boolean
+      # Restricts which resources of the selected components are included. No default (all resources are included).
+      resourceSelector:
+        matchLabels:
+          example.org/arch: multi-arch
+
+    # Label key used to pick the specific provider by the name used in the Crossplane resource.
+    # Replaces the default key `crossplane.services.open-control-plane.io/component`.
+    componentMatchLabelKey: example.org/provider-name
+
+    # How the deployed resource is found within a component, keyed by resource identifier
+    # (`image` for providers and functions, `helmChart` for crossplane).
+    # Without an entry, the resource is matched by its type (`image`). Set exactly one of name / resourceType / label.
+    resourceConfig:
+      image:
+        name: provider-image      # match the resource by its name
+        # resourceType: ociImage  # ...or by its type
+        # label:                  # ...or by a label key/value pair
+        #   key: example.org/role
+        #   value: runtime
+
+    # Per-provider settings, matched by the provider name used in the Crossplane resource.
+    settings:
       - name: provider-kubernetes
-        package: xpkg.upbound.io/upbound/provider-kubernetes
-        versions:
-          - v0.16.0
-          - v0.15.0
-        pollInterval: 10m # optional
-    imagePullSecretRefs:
-      - name: secretforprivateproviders
-      - name: xyz
+        # Initial poll interval set on the provider's DeploymentRuntimeConfig when it's created. Minimum 1m.
+        initialPollInterval: 10m
 ```
 
-The `ProviderConfig` allows you to specify secret references for private helm chart or image locations.
-NOTE: `ProvierConfig.spec.versions[].chart.url` needs to be image URL to an OCI registry.
+### Authoring components for the discovery
+If you leave the discovery configs empty (as above), publish your OCM components to match the default conventions below.
+
+Create **one OCM component version per selectable version** 
+
+**Crossplane** — for each core version, create a component that:
+- carries the label `crossplane.services.open-control-plane.io/componentType: crossplane`
+- contains a resource of type `helmChart` (its access URL is the chart that gets deployed)
+
+**Providers** — for each provider version, create a component that:
+- carries the labels:
+  - `crossplane.services.open-control-plane.io/componentType: providers`
+  - `crossplane.services.open-control-plane.io/component: <name>` (the value must equal the `name` used in the `Crossplane` resource e.g. `provider-kubernetes`)
+- contains a resource of type `image` — its access URL is the provider package that gets deployed
+
+**Functions** — for each function version, create a component that:
+- carries the labels:
+  - `crossplane.services.open-control-plane.io/componentType: functions`
+  - `crossplane.services.open-control-plane.io/component: <name>` (the value must equal the `name` used in the `Crossplane` resource e.g. `function-patch-and-transform`)
+- contains a resource of type `image` (its access URL is the function package that gets deployed)
+
+To change any of these conventions set `selectorConfig`, `componentMatchLabelKey` and `resourceConfig` on the respective discovery as documented in the external OpenControlPlane Discoverable Components docs (TODO).
+
+#### `repositoryOverride`
+`repositoryOverride` redirects the registry that the deployed **images** (Crossplane core, providers, functions) are pulled from — useful for private mirrors or air-gapped setups. Any path on the override is preserved; only the image name and tag/digest are appended:
+
+> default `xpkg.crossplane.io/crossplane/crossplane:v1.0.0` + override `myorg.io/mymirror` → `myorg.io/mymirror/crossplane:v1.0.0`
 
 ### Install a Crossplane instance
 
@@ -128,13 +162,13 @@ metadata:
   name: crossplane-sample
   namespace: default
 spec:
-  version: v1.20.0 # allowed version from ProviderConfig
+  version: v1.20.0 # version discovered from the release channel
   providers:
     - name: provider-kubernetes
-      version: v0.16.0 # allowed version from ProviderConfig
+      version: v0.16.0 # version discovered from the release channel
   functions:
     - name: function-patch-and-transform
-      version: v0.8.0 # allowed version from ProviderConfig
+      version: v0.8.0 # version discovered from the release channel
 ```
 
 ### Skip reconciliation of a managed resource
@@ -164,6 +198,7 @@ kubectl annotate provider provider-btp open-control-plane.io/operation=ignore
 Extensive documentation for the service-provider-crossplane can be found in the [docs](./docs) folder.
 
 - [Custom CA Bundle Configuration](./docs/configuration/custom-ca.md) - How to configure custom Certificate Authority bundles for Crossplane instances and providers
+- [Poll Interval Configuration](./docs/configuration/poll-interval.md) - How to set the initial poll interval for individual providers
 
 ### Command line options
 To get help for available command line options, run:

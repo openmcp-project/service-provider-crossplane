@@ -372,12 +372,17 @@ func runCommand(cmd *cobra.Command, _ []string) error {
 	// Create a buffered channel for events between reconcilers
 	reconcileEventsCh := make(chan event.GenericEvent, 128)
 
+	podNS := os.Getenv(openmcpconstv1alpha1.EnvVariablePodNamespace)
+	if podNS == "" {
+		return fmt.Errorf("environment variable %s not set", openmcpconstv1alpha1.EnvVariablePodNamespace)
+	}
+
 	crossplaneReconciler := &controller.CrossplaneReconciler{
 		PlatformCluster:      platformCluster,
 		OnboardingCluster:    onboardingCluster,
 		Recorder:             mgr.GetEventRecorder("sp-crossplane-controller"),
 		RecieveEventsChannel: reconcileEventsCh,
-		SecretsNamespace:     os.Getenv(openmcpconstv1alpha1.EnvVariablePodNamespace),
+		ProviderNamespace:    podNS,
 		ProviderName:         providerName,
 	}
 	if err := crossplaneReconciler.SetupWithManager(mgr); err != nil {
@@ -388,6 +393,8 @@ func runCommand(cmd *cobra.Command, _ []string) error {
 		PlatformCluster:   platformCluster,
 		OnboardingCluster: onboardingCluster,
 		SendEventsChannel: reconcileEventsCh,
+		ProviderNamespace: podNS,
+		ProviderName:      providerName,
 	}
 	if err := providerConfigReconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to create controller Provider: %w", err)

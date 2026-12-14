@@ -2,20 +2,4 @@ apiVersion: crossplane.services.open-control-plane.io/v1alpha1
 kind: ProviderConfig
 metadata:
   name: crossplane
-spec:
-  versions:
-    - version: "1.20.5"
-      chart:
-        url: "ghcr.io/openmcp-project/service-provider-crossplane/e2e/crossplane:1.20.5"
-  providers:
-    availableProviders:
-      - name: provider-btp
-        package: "ghcr.io/openmcp-project/service-provider-crossplane/e2e/provider-btp"
-        versions:
-          - "v1.9.0"
-  functions:
-    availableFunctions:
-      - name: function-patch-and-transform
-        package: "xpkg.upbound.io/crossplane-contrib/function-patch-and-transform"
-        versions:
-          - "v0.8.0"
+spec: {}

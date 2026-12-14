@@ -15,6 +15,7 @@ import (
 	"github.com/openmcp-project/control-plane-operator/pkg/juggler"
 
 	"github.com/openmcp-project/service-provider-crossplane/api/v1alpha1"
+	"github.com/openmcp-project/service-provider-crossplane/pkg/crossplane"
 )
 
 var (
@@ -133,13 +134,13 @@ func Test_CrossplaneFunction(t *testing.T) {
 			},
 		},
 		{
-			desc:    "should be allowed with prefix",
+			desc:    "should be allowed when resolver finds the prefixed key",
 			enabled: true,
 			config: &v1alpha1.CrossplaneFunctionConfig{
 				Name: "function-patch-and-transform",
 			},
 			versionResolver: func(componentName string, channelName string) (v1beta1.ComponentVersion, error) {
-				if componentName == "function-patch-and-transform" {
+				if componentName == crossplane.FunctionPrefix+"function-patch-and-transform" {
 					return v1beta1.ComponentVersion{}, nil
 				}
 				return v1beta1.ComponentVersion{}, errFake
@@ -151,13 +152,13 @@ func Test_CrossplaneFunction(t *testing.T) {
 			},
 		},
 		{
-			desc:    "should be rejected without prefix",
+			desc:    "should be rejected when the resolver key does not match",
 			enabled: true,
 			config: &v1alpha1.CrossplaneFunctionConfig{
 				Name: "patch-and-transform",
 			},
 			versionResolver: func(componentName string, channelName string) (v1beta1.ComponentVersion, error) {
-				if componentName == "function-patch-and-transform" {
+				if componentName == crossplane.FunctionPrefix+"function-patch-and-transform" {
 					return v1beta1.ComponentVersion{}, nil
 				}
 				return v1beta1.ComponentVersion{}, errFake
