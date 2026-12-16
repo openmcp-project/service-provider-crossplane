@@ -31,7 +31,7 @@ require (
 // The repository renamed from ThalesIgnite (and later ThalesGroup) to eclipse-keypont
 // because the project was donated to the Eclipse Foundation.
 // Required by ocm.software/ocm (transitive via control-plane-operator) through sigstore/cosign.
-replace github.com/ThalesIgnite/crypto11 => github.com/eclipse-keypont/crypto11 v1.6.8
+replace github.com/ThalesIgnite/crypto11 => github.com/eclipse-keypont/crypto11/v2 v2.0.3
 
 require (
 	al.essio.dev/pkg/shellescape v1.6.0 // indirect
