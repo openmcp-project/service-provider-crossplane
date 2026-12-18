@@ -10,5 +10,5 @@ permissions:
 
 jobs:
   generate:
-    uses: openmcp-project/build/.github/workflows/renovate-generate.lib.yaml@494559b5401b85f9101c5e88df3281c8644e3802 # main
+    uses: openmcp-project/build/.github/workflows/renovate-generate.lib.yaml@f7f10854730ea019dc4e748539ce2b859e38ce23 # v1.1.1
     secrets: inherit
